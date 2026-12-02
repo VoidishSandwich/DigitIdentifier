@@ -12,11 +12,16 @@
 #include "imgui_impl_opengl3.h"
 #include <stdio.h>
 
-#define GL_SILENCE_DEPRECATION
-#if defined(IMGUI_IMPL_OPENGL_ES2)
-#include <GLES2/gl2.h>
-#endif
 #include <GLFW/glfw3.h> // Will drag system OpenGL headers
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include <dwmapi.h>
+
+void darkenWindowTopbar(GLFWwindow* window){
+    HWND hwnd = glfwGetWin32Window(window);
+    BOOL useDarkMode = TRUE;
+    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDarkMode, sizeof(useDarkMode));
+}
 
 static void glfwErrorCallback(int error, const char* description){
     fprintf(stderr, "GLFW Error %d: %s\n", error, description);
@@ -31,18 +36,21 @@ int main(int, char**){
     
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
-    //glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);  // 3.2+ only
-    //glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);            // 3.0+ only
 
-    // Create window with graphics context
-    float main_scale = ImGui_ImplGlfw_GetContentScaleForMonitor(glfwGetPrimaryMonitor()); // Valid on GLFW 3.3+ only
-    GLFWwindow* window = glfwCreateWindow((int)(1280 * main_scale), (int)(800 * main_scale), "Dear ImGui GLFW+OpenGL3 example", nullptr, nullptr);
-    if (window == nullptr)
-        return 1;
+    // Valid on GLFW 3.3+ only
+    float mainScale = ImGui_ImplGlfw_GetContentScaleForMonitor(glfwGetPrimaryMonitor()); 
+    int width = 1280 * mainScale;
+    int height = 800 * mainScale;
+
+    GLFWwindow* window = glfwCreateWindow(width, height, "Dear ImGui GLFW+OpenGL3 example", nullptr, nullptr);
+    if (window == nullptr) return 1;
+
+    darkenWindowTopbar(window);
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1); // Enable vsync
 
     IMGUI_CHECKVERSION();
+
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
@@ -56,8 +64,8 @@ int main(int, char**){
     style.FrameRounding = 3.0f;
     style.GrabRounding = 3.0f;
 
-    style.ScaleAllSizes(main_scale);        // Bake a fixed style scale. (until we have a solution for dynamic style scaling, changing this requires resetting Style + calling this again)
-    style.FontScaleDpi = main_scale;        // Set initial font scale. (in docking branch: using io.ConfigDpiScaleFonts=true automatically overrides this for every window depending on the current monitor)
+    style.ScaleAllSizes(mainScale);        // Bake a fixed style scale. (until we have a solution for dynamic style scaling, changing this requires resetting Style + calling this again)
+    style.FontScaleDpi = mainScale;        // Set initial font scale. (in docking branch: using io.ConfigDpiScaleFonts=true automatically overrides this for every window depending on the current monitor)
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
@@ -75,12 +83,11 @@ int main(int, char**){
             ImGui::SetNextWindowPos(ImVec2(0, 0));
             ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
 
-            ImGuiWindowFlags flags = 
-                ImGuiWindowFlags_NoDecoration |
-                ImGuiWindowFlags_NoMove | 
-                ImGuiWindowFlags_NoBackground;
+            ImGuiWindowFlags widgetFlags = ImGuiWindowFlags_NoDecoration;
+            widgetFlags |= ImGuiWindowFlags_NoMove;
+            widgetFlags |= ImGuiWindowFlags_NoBackground;
 
-            ImGui::Begin("nobody sees this text", nullptr, flags);
+            ImGui::Begin("nobody sees this text", nullptr, widgetFlags);
 
             ImGui::Text("This is some useful text.");            
             ImGui::Checkbox("Demo Window", &showDemoWindow);   
@@ -116,7 +123,7 @@ int main(int, char**){
         // - When io.WantCaptureMouse is true, do not dispatch mouse input data to your main application, or clear/overwrite your copy of the mouse data.
         // - When io.WantCaptureKeyboard is true, do not dispatch keyboard input data to your main application, or clear/overwrite your copy of the keyboard data.
         // Generally you may always pass all inputs to dear imgui, and hide them from your application based on those two flags.
-        
+
         glfwPollEvents();
         if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0){
             ImGui_ImplGlfw_Sleep(10);
