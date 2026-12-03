@@ -11,11 +11,33 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include <stdio.h>
+#include <string>
+#include <array>
 
 #include <GLFW/glfw3.h> // Will drag system OpenGL headers
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #include <dwmapi.h>
+
+#define STB_IMAGE_IMPLEMENTATION
+#include "imageHandler.h"
+
+GLuint LoadTextureFromFile(const char* filename){
+    int width, height, channels;
+    unsigned char* data = stbi_load(filename, &width, &height, &channels, 4);
+
+    if (!data) return 0;
+
+    GLuint textureID;
+    glGenTextures(1, &textureID);
+    glBindTexture(GL_TEXTURE_2D, textureID);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+
+    stbi_image_free(data);
+    return textureID;
+}
 
 void darkenWindowTopbar(GLFWwindow* window){
     HWND hwnd = glfwGetWin32Window(window);
@@ -26,6 +48,15 @@ void darkenWindowTopbar(GLFWwindow* window){
 static void glfwErrorCallback(int error, const char* description){
     fprintf(stderr, "GLFW Error %d: %s\n", error, description);
 }
+
+// COMPILE TIME CONSTANTS
+constexpr ImVec4 BG_COLOR = ImVec4(0.09f, 0.09f, 0.11f, 1.00f);
+constexpr int    GRID_SIZE = 64;
+constexpr float  CELL_SIZE = 8;
+
+constexpr const char* WINDOW_TITLE = "very tuff deep learning model that identifies digits";
+
+using CanvasGrid = std::array<std::array<bool, GRID_SIZE>, GRID_SIZE>;
 
 // Main code
 int main(int, char**){
@@ -42,7 +73,7 @@ int main(int, char**){
     int width = 1280 * mainScale;
     int height = 800 * mainScale;
 
-    GLFWwindow* window = glfwCreateWindow(width, height, "Dear ImGui GLFW+OpenGL3 example", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(width, height, WINDOW_TITLE, nullptr, nullptr);
     if (window == nullptr) return 1;
 
     darkenWindowTopbar(window);
@@ -70,9 +101,8 @@ int main(int, char**){
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
 
-    bool showDemoWindow = true;
-    bool show_another_window = false;
-    ImVec4 bgColor = ImVec4(0.09f, 0.09f, 0.11f, 1.00f); // MODIFY THIS FOR CUSTOM BG COLOR
+    CanvasGrid canvas{};
+    bool eraserMode = false;
 
     auto renderFrame = [&]() {
         ImGui_ImplOpenGL3_NewFrame();
@@ -89,10 +119,46 @@ int main(int, char**){
 
             ImGui::Begin("nobody sees this text", nullptr, widgetFlags);
 
-            ImGui::Text("This is some useful text.");            
-            ImGui::Checkbox("Demo Window", &showDemoWindow);   
-            ImGui::Checkbox("Another Window", &show_another_window);
+            ImVec2 canvaSize(GRID_SIZE * CELL_SIZE, GRID_SIZE * CELL_SIZE);
+            ImVec2 point0 = ImGui::GetItemRectMin();
 
+            // CANVAS
+            ImGui::InvisibleButton("Canvas", canvaSize);
+            if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)){
+                ImVec2 mousePos = ImGui::GetIO().MousePos;
+                int cellX = static_cast<int>((mousePos.x - point0.x) / CELL_SIZE);
+                int cellY = static_cast<int>((mousePos.y - point0.y) / CELL_SIZE);
+
+                for (int dy = -1; dy <= 1; dy++){
+                    for (int dx = -1; dx <= 1; dx++){
+                        const int newX = cellX + dx;
+                        const int newY = cellY + dy;
+                        if (newX >= 0 && newX < GRID_SIZE && newY >= 0 && newY < GRID_SIZE){
+                            canvas[newY][newX] = !eraserMode;
+                        }
+                    }
+                }
+            }
+
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            for (int y = 0; y < GRID_SIZE; ++y){
+                for (int x = 0; x < GRID_SIZE; ++x){
+                    ImVec2 cellMin(point0.x + x * CELL_SIZE, point0.y + y * CELL_SIZE);
+                    ImVec2 cellMax(cellMin.x + CELL_SIZE, cellMin.y + CELL_SIZE);
+
+                    int shade = static_cast<int>(!canvas[y][x] * 255.0f);
+                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(shade, shade, shade, 255));
+                    drawList->AddRect(cellMin, cellMax, IM_COL32(225, 225, 225, 255)); // gray border
+                }
+            }
+            
+            // BUTTONS
+            if (ImGui::Button(eraserMode ? "Eraser" : "Paint")) eraserMode = !eraserMode;
+            ImGui::SameLine();
+            if (ImGui::Button("Clear All")) canvas = {{}};
+
+            ImGui::Text("This is some useful text."); 
+            
             ImGui::End();
         }
 
@@ -102,7 +168,7 @@ int main(int, char**){
         glfwGetFramebufferSize(window, &display_w, &display_h);
 
         glViewport(0, 0, display_w, display_h);
-        glClearColor(bgColor.x * bgColor.w, bgColor.y * bgColor.w, bgColor.z * bgColor.w, bgColor.w);
+        glClearColor(BG_COLOR.x * BG_COLOR.w, BG_COLOR.y * BG_COLOR.w, BG_COLOR.z * BG_COLOR.w, BG_COLOR.w);
         glClear(GL_COLOR_BUFFER_BIT);
 
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -135,7 +201,7 @@ int main(int, char**){
     // Cleanup
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
-    ImGui::DestroyContext();
+    ImGui::DestroyContext(ImGui::GetCurrentContext());
 
     glfwDestroyWindow(window);
     glfwTerminate();
