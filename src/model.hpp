@@ -109,13 +109,9 @@ struct Network {
     float LearningRate = 0.01; // how much it adjusts weight
 
     // Forwards and returns the index of the max output
-    int Predict(const std::vector<float>& inputs){
+    std::vector<float> Predict(const std::vector<float>& inputs){
         auto results = Forward(inputs);
-
-        auto maxIt = std::max_element(results.begin(), results.end());
-        int maxIdx = std::distance(results.begin(), maxIt);
-
-        return maxIdx;
+        return SoftMax(results);
     }
 
     void TrainModel(const std::vector<float>& inputs, int goalLabel){
@@ -132,7 +128,7 @@ struct Network {
     }
 
     // n-1 Layers will be created for a LayerSize n
-    Network(const std::vector<int>& layerSizes) {
+    Network(std::vector<int> layerSizes) {
         assert(layerSizes.size() >= 2);
 
         for (size_t i = 0; i < layerSizes.size() - 1; ++i){

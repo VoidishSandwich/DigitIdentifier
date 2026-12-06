@@ -10,9 +10,12 @@
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
+#include "model.hpp"
+
 #include <stdio.h>
 #include <string>
 #include <array>
+#include <cmath>
 
 #include <GLFW/glfw3.h> // Will drag system OpenGL headers
 #define GLFW_EXPOSE_NATIVE_WIN32
@@ -21,6 +24,7 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "imageHandler.hpp"
+#include <format>
 
 GLuint LoadTextureFromFile(const char* filename){
     int width, height, channels;
@@ -75,6 +79,7 @@ int main(int, char**){
 
     GLFWwindow* window = glfwCreateWindow(width, height, WINDOW_TITLE, nullptr, nullptr);
     if (window == nullptr) return 1;
+    glfwSetWindowSizeLimits(window, 1000, 600, GLFW_DONT_CARE, GLFW_DONT_CARE);
 
     darkenWindowTopbar(window);
     glfwMakeContextCurrent(window);
@@ -101,6 +106,11 @@ int main(int, char**){
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
 
+    ////////////////////////////////////// UI //////////////////////////////////////
+    Network neuralNetwork(std::vector<int>{GRID_SIZE * GRID_SIZE, 128, 64, 10}); // 3 layers
+
+    std::vector<float> bucketScores(10, 0.0f); // confidence score for each possibility
+
     CanvasGrid canvas{};
     bool eraserMode = false;
 
@@ -110,15 +120,17 @@ int main(int, char**){
         ImGui::NewFrame();
 
         /*///////////// MAIN WINDOW /////////////*/ {
+            auto DisplaySize = ImGui::GetIO().DisplaySize;
             ImGui::SetNextWindowPos(ImVec2(0, 0));
-            ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+            ImGui::SetNextWindowSize(DisplaySize);
 
             ImGuiWindowFlags widgetFlags = ImGuiWindowFlags_NoDecoration;
             widgetFlags |= ImGuiWindowFlags_NoMove;
             widgetFlags |= ImGuiWindowFlags_NoBackground;
 
             ImGui::Begin("nobody sees this text", nullptr, widgetFlags);
-
+            ImGui::BeginGroup(); // left side
+            
             ImVec2 canvaSize(GRID_SIZE * CELL_SIZE, GRID_SIZE * CELL_SIZE);
             ImVec2 point0 = ImGui::GetItemRectMin();
 
@@ -157,8 +169,48 @@ int main(int, char**){
             ImGui::SameLine();
             if (ImGui::Button("Clear All")) canvas = {{}};
 
-            ImGui::Text("This is some useful text."); 
+            if (ImGui::Button("Predict")){
+                std::vector<float> input;
+                for (auto row: canvas){
+                    for (float col: row) input.push_back(col);
+                }
+                auto guess = neuralNetwork.Predict(input);
+                bucketScores = guess;
+            }
 
+            ImGui::EndGroup();
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+
+            ImGui::SetWindowFontScale(1.3);
+            ImGui::Text("Confidence Score");
+            ImGui::SetWindowFontScale(1);
+
+            auto rightPoint0 = ImGui::GetItemRectMin();
+
+            ImGui::Dummy(ImVec2(0.0f, 5.0f));
+
+            for (int i = 0; i < 10; ++i){
+                ImGui::Text("%d", i);
+
+                ImGui::SameLine();
+                
+                // bar
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, IM_COL32(220, 220, 220, 255)); // Red fill
+                ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(40, 40, 40, 255)); // Dark background
+                ImGui::ProgressBar(bucketScores[i], ImVec2(
+                    (DisplaySize.x - rightPoint0.x) * 0.8, 15.0f
+                ), ""); 
+                ImGui::PopStyleColor(2);
+
+                ImGui::SameLine();
+                
+                ImGui::Text("%.1f%%", bucketScores[i] * 100);
+            }
+
+            //ImGui::Text("This is some useful text."); 
+
+            ImGui::EndGroup();
             ImGui::End();
         }
 
