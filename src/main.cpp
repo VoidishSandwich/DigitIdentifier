@@ -20,7 +20,7 @@
 #include <dwmapi.h>
 
 #define STB_IMAGE_IMPLEMENTATION
-#include "imageHandler.h"
+#include "imageHandler.hpp"
 
 GLuint LoadTextureFromFile(const char* filename){
     int width, height, channels;
@@ -51,12 +51,12 @@ static void glfwErrorCallback(int error, const char* description){
 
 // COMPILE TIME CONSTANTS
 constexpr ImVec4 BG_COLOR = ImVec4(0.09f, 0.09f, 0.11f, 1.00f);
-constexpr int    GRID_SIZE = 64;
-constexpr float  CELL_SIZE = 8;
+constexpr int    GRID_SIZE = 48;
+constexpr float  CELL_SIZE = 12;
 
 constexpr const char* WINDOW_TITLE = "very tuff deep learning model that identifies digits";
 
-using CanvasGrid = std::array<std::array<bool, GRID_SIZE>, GRID_SIZE>;
+using CanvasGrid = std::array<std::array<float, GRID_SIZE>, GRID_SIZE>;
 
 // Main code
 int main(int, char**){
@@ -158,7 +158,7 @@ int main(int, char**){
             if (ImGui::Button("Clear All")) canvas = {{}};
 
             ImGui::Text("This is some useful text."); 
-            
+
             ImGui::End();
         }
 
