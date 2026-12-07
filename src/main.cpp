@@ -60,7 +60,23 @@ constexpr float  CELL_SIZE = 12;
 
 constexpr const char* WINDOW_TITLE = "very tuff deep learning model that identifies digits";
 
-using CanvasGrid = std::array<std::array<float, GRID_SIZE>, GRID_SIZE>;
+using CanvasGrid = std::vector<std::vector<float>>;
+
+size_t maxElementIndex(std::vector<float> elements){
+    auto it = std::max_element(elements.begin(), elements.end());
+    return std::distance(elements.begin(), it);
+}
+
+template <typename T>
+std::vector<T> flatten2D(const std::vector<std::vector<T>>& grid){
+    std::vector<T> result;
+    for (auto row: grid){
+        for (T col: row){
+            result.push_back(col);
+        }
+    }
+    return result;
+}
 
 // Main code
 int main(int, char**){
@@ -111,9 +127,15 @@ int main(int, char**){
 
     std::vector<float> bucketScores(10, 0.0f); // confidence score for each possibility
     std::vector<float> scoresTween(10, 0.0f); // just for tweening
+    int guessedDigit = -1; // -1 before predicting for the first time
 
-    CanvasGrid canvas{};
+    CanvasGrid canvas(GRID_SIZE, std::vector<float>(GRID_SIZE, 0.0f));
+
+    bool trainingMode = false;
+    bool thisOneTrained = false;
+
     bool eraserMode = false;
+    bool isFirst = true;
 
     auto renderFrame = [&]() {
         ImGui_ImplOpenGL3_NewFrame();
@@ -168,15 +190,26 @@ int main(int, char**){
             // BUTTONS
             if (ImGui::Button(eraserMode ? "Eraser" : "Paint")) eraserMode = !eraserMode;
             ImGui::SameLine();
-            if (ImGui::Button("Clear All")) canvas = {{}};
+            if (ImGui::Button("Clear All")){
+                for (auto& row : canvas) {
+                    std::fill(row.begin(), row.end(), 0.0f);
+                }
+            };
 
             if (ImGui::Button("Predict")){
                 std::vector<float> input;
                 for (auto row: canvas){
                     for (float col: row) input.push_back(col);
-                }
+                }  
                 auto guess = neuralNetwork.Predict(input);
+                guessedDigit = maxElementIndex(guess);
+                thisOneTrained = false;
                 bucketScores = guess;
+                isFirst = false;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(trainingMode ? "Training Mode On" : "Training Mode Off")) {
+                trainingMode = !trainingMode;
             }
 
             ImGui::EndGroup();
@@ -184,31 +217,46 @@ int main(int, char**){
             ImGui::BeginGroup();
 
             ImGui::SetWindowFontScale(1.3);
-            ImGui::Text("Confidence Score");
+            ImGui::Text(isFirst ? "Draw a digit I guess" : "I'm guessing..");
+            if (guessedDigit != -1) {
+                ImGui::SameLine();
+                ImGui::Text("%d", guessedDigit);
+            };
             ImGui::SetWindowFontScale(1);
 
-            auto rightPoint0 = ImGui::GetItemRectMin();
+            if (!isFirst){
+                auto rightPoint0 = ImGui::GetItemRectMin();
 
-            ImGui::Dummy(ImVec2(0.0f, 5.0f));
+                ImGui::Dummy(ImVec2(0.0f, 5.0f));
 
-            for (int i = 0; i < 10; ++i){
-                ImGui::Text("%d", i);
+                for (int i = 0; i < 10; ++i){
+                    ImGui::Text("%d", i);
 
-                ImGui::SameLine();
-                
-                // bar
-                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, IM_COL32(220, 220, 220, 255)); // Red fill
-                ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(40, 40, 40, 255)); // Dark background
-                ImGui::ProgressBar(scoresTween[i], ImVec2(
-                    (DisplaySize.x - rightPoint0.x) * 0.8, 15.0f
-                ), ""); 
-                ImGui::PopStyleColor(2);
+                    ImGui::SameLine();
+                    
+                    // bar
+                    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, IM_COL32(220, 220, 220, 255)); // Red fill
+                    ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(40, 40, 40, 255)); // Dark background
+                    ImGui::ProgressBar(scoresTween[i], ImVec2(
+                        (DisplaySize.x - rightPoint0.x) * 0.8, 15.0f
+                    ), ""); 
+                    ImGui::PopStyleColor(2);
 
-                ImGui::SameLine();
-                
-                ImGui::Text("%.1f%%", bucketScores[i] * 100);
+                    ImGui::SameLine();
+                    
+                    ImGui::Text("%.1f%%", bucketScores[i] * 100);
+
+                    if (trainingMode && !thisOneTrained){
+                        ImGui::SameLine();
+                        ImGui::PushID(i);
+                        if (ImGui::Button("Mark Correct")){
+                            neuralNetwork.TrainModel(flatten2D(canvas), i);
+                            thisOneTrained = true;
+                        }
+                        ImGui::PopID();
+                    }
+                }
             }
-
             ImGui::EndGroup();
             ImGui::End();
 
@@ -221,7 +269,7 @@ int main(int, char**){
 
         int display_w, display_h;
         glfwGetFramebufferSize(window, &display_w, &display_h);
-        
+
         glViewport(0, 0, display_w, display_h);
         glClearColor(BG_COLOR.x * BG_COLOR.w, BG_COLOR.y * BG_COLOR.w, BG_COLOR.z * BG_COLOR.w, BG_COLOR.w);
         glClear(GL_COLOR_BUFFER_BIT);
