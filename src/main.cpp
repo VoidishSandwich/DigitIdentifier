@@ -110,6 +110,7 @@ int main(int, char**){
     Network neuralNetwork(std::vector<int>{GRID_SIZE * GRID_SIZE, 128, 64, 10}); // 3 layers
 
     std::vector<float> bucketScores(10, 0.0f); // confidence score for each possibility
+    std::vector<float> scoresTween(10, 0.0f); // just for tweening
 
     CanvasGrid canvas{};
     bool eraserMode = false;
@@ -198,7 +199,7 @@ int main(int, char**){
                 // bar
                 ImGui::PushStyleColor(ImGuiCol_PlotHistogram, IM_COL32(220, 220, 220, 255)); // Red fill
                 ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(40, 40, 40, 255)); // Dark background
-                ImGui::ProgressBar(bucketScores[i], ImVec2(
+                ImGui::ProgressBar(scoresTween[i], ImVec2(
                     (DisplaySize.x - rightPoint0.x) * 0.8, 15.0f
                 ), ""); 
                 ImGui::PopStyleColor(2);
@@ -208,17 +209,19 @@ int main(int, char**){
                 ImGui::Text("%.1f%%", bucketScores[i] * 100);
             }
 
-            //ImGui::Text("This is some useful text."); 
-
             ImGui::EndGroup();
             ImGui::End();
+
+            for (size_t i = 0; i < bucketScores.size(); ++i){
+                scoresTween[i] = std::lerp(scoresTween[i], bucketScores[i], 0.1f);
+            }
         }
 
         ImGui::Render();
 
         int display_w, display_h;
         glfwGetFramebufferSize(window, &display_w, &display_h);
-
+        
         glViewport(0, 0, display_w, display_h);
         glClearColor(BG_COLOR.x * BG_COLOR.w, BG_COLOR.y * BG_COLOR.w, BG_COLOR.z * BG_COLOR.w, BG_COLOR.w);
         glClear(GL_COLOR_BUFFER_BIT);
