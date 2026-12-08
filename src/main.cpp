@@ -64,6 +64,7 @@ constexpr int         GRID_SIZE = 48;
 constexpr float       CELL_SIZE = 12;
 
 constexpr int EXP_BUFFER_SIZE = 64;
+constexpr int TRAIN_EPOCH = 5;
 
 using CanvasGrid = std::vector<std::vector<float>>;
 using Experience = std::pair<std::vector<float>, int>; // inputs, goalLabel
@@ -260,18 +261,19 @@ int main(int, char**){
                         if (ImGui::Button("Mark Correct")){
                             auto inputs = flatten2D(canvas);
 
-                            // EXPERIENCE REPLAY
-                            for (auto& [expInputs, goal]: shuffleDeque(trainingBuffer)){
-                                neuralNetwork.TrainModel(expInputs, goal);
-                            }
-                            
-                            neuralNetwork.TrainModel(inputs, i);
-                            thisOneTrained = true;
-
-                            if (trainingBuffer.size() >= EXP_BUFFER_SIZE){
+                            if (trainingBuffer.size() >= EXP_BUFFER_SIZE) {
                                 trainingBuffer.pop_front();
                             }
                             trainingBuffer.emplace_back(inputs, i);
+
+                            // EXPERIENCE REPLAY
+                            for (int i = 0; i < TRAIN_EPOCH; ++i){
+                                for (auto& [expInputs, goal]: shuffleDeque(trainingBuffer)){
+                                    neuralNetwork.TrainModel(expInputs, goal);
+                                }
+                            }
+                            
+                            thisOneTrained = true;
                         }
                         ImGui::PopID();
                     }
