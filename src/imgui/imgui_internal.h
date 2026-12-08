@@ -1957,7 +1957,7 @@ struct ImGuiOldColumns
 {
     ImGuiID             ID;
     ImGuiOldColumnFlags Flags;
-    bool                IsFirstFrame;
+    bool                neverPredictedFrame;
     bool                IsBeingResized;
     int                 Current;
     int                 Count;

@@ -106,7 +106,7 @@ private:
 
 struct Network {
     std::vector<Layer> Layers;
-    float LearningRate = 0.1; // how much it adjusts weight
+    float LearningRate = 0.04; // how much it adjusts weight
 
     // Forwards and returns the index of the max output
     std::vector<float> Predict(const std::vector<float>& inputs){

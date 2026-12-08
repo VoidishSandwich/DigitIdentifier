@@ -13,8 +13,12 @@
 #include "model.hpp"
 
 #include <stdio.h>
+#include <numeric>
+#include <random>
+#include <ranges>
 #include <string>
 #include <array>
+#include <deque>
 #include <cmath>
 
 #include <GLFW/glfw3.h> // Will drag system OpenGL headers
@@ -54,13 +58,15 @@ static void glfwErrorCallback(int error, const char* description){
 }
 
 // COMPILE TIME CONSTANTS
-constexpr ImVec4 BG_COLOR = ImVec4(0.09f, 0.09f, 0.11f, 1.00f);
-constexpr int    GRID_SIZE = 48;
-constexpr float  CELL_SIZE = 12;
-
 constexpr const char* WINDOW_TITLE = "very tuff deep learning model that identifies digits";
+constexpr ImVec4      BG_COLOR = ImVec4(0.09f, 0.09f, 0.11f, 1.00f);
+constexpr int         GRID_SIZE = 48;
+constexpr float       CELL_SIZE = 12;
+
+constexpr int EXP_BUFFER_SIZE = 64;
 
 using CanvasGrid = std::vector<std::vector<float>>;
+using Experience = std::pair<std::vector<float>, int>; // inputs, goalLabel
 
 size_t maxElementIndex(std::vector<float> elements){
     auto it = std::max_element(elements.begin(), elements.end());
@@ -76,6 +82,13 @@ std::vector<T> flatten2D(const std::vector<std::vector<T>>& grid){
         }
     }
     return result;
+}
+
+template <typename T>
+std::deque<T> shuffleDeque(std::deque<T> deck){
+    static std::mt19937 rng(std::random_device{}());
+    std::ranges::shuffle(deck, rng);
+    return deck;
 }
 
 // Main code
@@ -124,18 +137,17 @@ int main(int, char**){
 
     ////////////////////////////////////// UI //////////////////////////////////////
     Network neuralNetwork(std::vector<int>{GRID_SIZE * GRID_SIZE, 128, 64, 10}); // 3 layers
+    std::deque<Experience> trainingBuffer;
 
     std::vector<float> bucketScores(10, 0.0f); // confidence score for each possibility
     std::vector<float> scoresTween(10, 0.0f); // just for tweening
     int guessedDigit = -1; // -1 before predicting for the first time
 
     CanvasGrid canvas(GRID_SIZE, std::vector<float>(GRID_SIZE, 0.0f));
+    bool eraserMode = false;
 
     bool trainingMode = false;
     bool thisOneTrained = false;
-
-    bool eraserMode = false;
-    bool isFirst = true;
 
     auto renderFrame = [&]() {
         ImGui_ImplOpenGL3_NewFrame();
@@ -197,15 +209,10 @@ int main(int, char**){
             };
 
             if (ImGui::Button("Predict")){
-                std::vector<float> input;
-                for (auto row: canvas){
-                    for (float col: row) input.push_back(col);
-                }  
-                auto guess = neuralNetwork.Predict(input);
+                auto guess = neuralNetwork.Predict(flatten2D(canvas));
                 guessedDigit = maxElementIndex(guess);
                 thisOneTrained = false;
                 bucketScores = guess;
-                isFirst = false;
             }
             ImGui::SameLine();
             if (ImGui::Button(trainingMode ? "Training Mode On" : "Training Mode Off")) {
@@ -217,14 +224,15 @@ int main(int, char**){
             ImGui::BeginGroup();
 
             ImGui::SetWindowFontScale(1.3);
-            ImGui::Text(isFirst ? "Draw a digit I guess" : "I'm guessing..");
+            ImGui::Text(guessedDigit == -1 ? "Draw a digit I guess" : "I'm guessing..");
             if (guessedDigit != -1) {
                 ImGui::SameLine();
                 ImGui::Text("%d", guessedDigit);
             };
             ImGui::SetWindowFontScale(1);
 
-            if (!isFirst){
+            // if a prediction has already been made this session
+            if (guessedDigit != -1){
                 auto rightPoint0 = ImGui::GetItemRectMin();
 
                 ImGui::Dummy(ImVec2(0.0f, 5.0f));
@@ -250,8 +258,20 @@ int main(int, char**){
                         ImGui::SameLine();
                         ImGui::PushID(i);
                         if (ImGui::Button("Mark Correct")){
-                            neuralNetwork.TrainModel(flatten2D(canvas), i);
+                            auto inputs = flatten2D(canvas);
+
+                            // EXPERIENCE REPLAY
+                            for (auto& [expInputs, goal]: shuffleDeque(trainingBuffer)){
+                                neuralNetwork.TrainModel(expInputs, goal);
+                            }
+                            
+                            neuralNetwork.TrainModel(inputs, i);
                             thisOneTrained = true;
+
+                            if (trainingBuffer.size() >= EXP_BUFFER_SIZE){
+                                trainingBuffer.pop_front();
+                            }
+                            trainingBuffer.emplace_back(inputs, i);
                         }
                         ImGui::PopID();
                     }

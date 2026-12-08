@@ -4745,7 +4745,7 @@ void ImGui::BeginColumns(const char* str_id, int columns_count, ImGuiOldColumnFl
         columns->Columns.resize(0);
 
     // Initialize default widths
-    columns->IsFirstFrame = (columns->Columns.Size == 0);
+    columns->neverPredictedFrame = (columns->Columns.Size == 0);
     if (columns->Columns.Size == 0)
     {
         columns->Columns.reserve(columns_count + 1);
