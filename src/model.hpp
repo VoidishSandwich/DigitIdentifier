@@ -1,6 +1,9 @@
 #pragma once
 
+#include <filesystem>
 #include <algorithm>
+#include <iostream>
+#include <fstream>
 #include <numeric>
 #include <cassert>
 #include <vector>
@@ -8,10 +11,13 @@
 #include <random>
 #include <cmath>
 
+namespace filesystem = std::filesystem;
+
 struct Layer {
     std::vector<float> LastInputs;
     std::vector<float> LastOutputs;
 
+    // MUST ONLY BE FLOAT, UNLESS Network::ExportState and ::ImportState CHANGED
     std::vector<float> Weights; // 2 dimensional flattened, Neuron x Input
     std::vector<float> Biases;  // 1 dimensional, one Bias per Neuron
 
@@ -106,7 +112,89 @@ private:
 
 struct Network {
     std::vector<Layer> Layers;
+    std::string FileName;
     float LearningRate = 0.04; // how much it adjusts weight
+
+    bool ExportState(std::string& error) const {
+        std::string tempFile = FileName + ".tmp";
+        std::ofstream outStream(tempFile, std::ios::binary);
+        if (!outStream){
+            error = "Could not open " + tempFile + " for writing.";
+            return false;
+        };
+
+        size_t layersNum = Layers.size();
+        outStream.write(reinterpret_cast<const char*>(&layersNum), sizeof(layersNum));
+
+        for (const auto& layer: Layers){
+            int inSize = layer.InputSize;
+            int outSize = layer.OutputSize;
+            outStream.write(reinterpret_cast<const char*>(&inSize), sizeof(inSize));
+            outStream.write(reinterpret_cast<const char*>(&outSize), sizeof(outSize));
+
+            outStream.write(reinterpret_cast<const char*>(layer.Weights.data()), layer.Weights.size() * sizeof(float));
+            outStream.write(reinterpret_cast<const char*>(layer.Biases.data()), layer.Biases.size() * sizeof(float));
+        }
+
+        outStream.close();
+        if (!outStream.good()){
+            error = "Failed while writing network state to " + tempFile + ".";
+            std::error_code removeError;
+            filesystem::remove(tempFile, removeError);
+            return false;
+        }
+
+        std::error_code err;
+        filesystem::rename(tempFile, FileName, err);
+        if (err){
+            error = "Could not move saved state to " + FileName + ": " + err.message();
+            return false;
+        }
+
+        error.clear();
+        return true;
+    }
+
+    bool ImportState(){
+        std::ifstream inStream(FileName, std::ios::binary);
+        if (!inStream) return false;
+
+        size_t layersNum = 0;
+        inStream.read(reinterpret_cast<char*>(&layersNum), sizeof(layersNum));
+
+        assert(layersNum == Layers.size());
+
+        std::vector<std::vector<float>> weights(layersNum);
+        std::vector<std::vector<float>> biases(layersNum);
+
+        for (size_t i = 0; i < layersNum; ++i){
+            int inSize = 0, outSize = 0;
+            inStream.read(reinterpret_cast<char*>(&inSize), sizeof(int));
+            inStream.read(reinterpret_cast<char*>(&outSize), sizeof(int));
+
+            std::vector<float> thisWeights(inSize * outSize);
+            std::vector<float> thisBiases(outSize);
+
+            inStream.read(reinterpret_cast<char*>(thisWeights.data()), inSize * outSize * sizeof(float));
+            inStream.read(reinterpret_cast<char*>(thisBiases.data()), outSize * sizeof(float));
+
+            weights[i] = thisWeights;
+            biases[i] = thisBiases;
+        }
+
+        inStream.close();
+        if (!inStream.good()){
+            return false;
+        }
+
+        for (size_t i = 0; i < layersNum; ++i){
+            auto& layer = Layers[i];
+            layer.Weights = std::move(weights[i]);
+            layer.Biases = std::move(biases[i]);
+        }
+
+        return true;
+    }
 
     // Forwards and returns the index of the max output
     std::vector<float> Predict(const std::vector<float>& inputs){
@@ -128,7 +216,7 @@ struct Network {
     }
 
     // n-1 Layers will be created for a LayerSize n
-    Network(std::vector<int> layerSizes) {
+    Network(std::vector<int> layerSizes, const std::string& dataFn): FileName(dataFn) {
         assert(layerSizes.size() >= 2);
 
         for (size_t i = 0; i < layerSizes.size() - 1; ++i){

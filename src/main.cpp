@@ -26,26 +26,27 @@
 #include <GLFW/glfw3native.h>
 #include <dwmapi.h>
 
-#define STB_IMAGE_IMPLEMENTATION
-#include "imageHandler.hpp"
+// #define STB_IMAGE_IMPLEMENTATION
+// #include "imageHandler.hpp"
 #include <format>
+#include <iostream>
 
-GLuint LoadTextureFromFile(const char* filename){
-    int width, height, channels;
-    unsigned char* data = stbi_load(filename, &width, &height, &channels, 4);
+// GLuint LoadTextureFromFile(const char* filename){
+//     int width, height, channels;
+//     unsigned char* data = stbi_load(filename, &width, &height, &channels, 4);
 
-    if (!data) return 0;
+//     if (!data) return 0;
 
-    GLuint textureID;
-    glGenTextures(1, &textureID);
-    glBindTexture(GL_TEXTURE_2D, textureID);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+//     GLuint textureID;
+//     glGenTextures(1, &textureID);
+//     glBindTexture(GL_TEXTURE_2D, textureID);
+//     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+//     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+//     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
 
-    stbi_image_free(data);
-    return textureID;
-}
+//     stbi_image_free(data);
+//     return textureID;
+// }
 
 void darkenWindowTopbar(GLFWwindow* window){
     HWND hwnd = glfwGetWin32Window(window);
@@ -75,7 +76,7 @@ size_t maxElementIndex(std::vector<float> elements){
 }
 
 template <typename T>
-std::vector<T> flatten2D(const std::vector<std::vector<T>>& grid){
+inline std::vector<T> flatten2D(const std::vector<std::vector<T>>& grid){
     std::vector<T> result;
     for (auto row: grid){
         for (T col: row){
@@ -137,8 +138,12 @@ int main(int, char**){
     ImGui_ImplOpenGL3_Init(glsl_version);
 
     ////////////////////////////////////// UI //////////////////////////////////////
-    Network neuralNetwork(std::vector<int>{GRID_SIZE * GRID_SIZE, 128, 64, 10}); // 3 layers
+    Network neuralNetwork(
+        std::vector<int>{GRID_SIZE * GRID_SIZE, 128, 64, 10}, // 3 layers
+        "src/data.bin"
+    );
     std::deque<Experience> trainingBuffer;
+    std::string saveStatus;
 
     std::vector<float> bucketScores(10, 0.0f); // confidence score for each possibility
     std::vector<float> scoresTween(10, 0.0f); // just for tweening
@@ -216,8 +221,21 @@ int main(int, char**){
                 bucketScores = guess;
             }
             ImGui::SameLine();
-            if (ImGui::Button(trainingMode ? "Training Mode On" : "Training Mode Off")) {
+            if (ImGui::Button(trainingMode ? "Training On" : "Training Off")) {
                 trainingMode = !trainingMode;
+            }
+
+            ImGui::Separator();
+
+            if (ImGui::Button("Save Network")){
+                if (neuralNetwork.ExportState(saveStatus)){
+                    saveStatus = "Network saved to src/data.bin.";
+                } else {
+                    saveStatus = "Save failed: " + saveStatus;
+                }
+            }
+            if (!saveStatus.empty()){
+                ImGui::TextWrapped("%s", saveStatus.c_str());
             }
 
             ImGui::EndGroup();
@@ -272,7 +290,7 @@ int main(int, char**){
                                     neuralNetwork.TrainModel(expInputs, goal);
                                 }
                             }
-                            
+
                             thisOneTrained = true;
                         }
                         ImGui::PopID();
