@@ -13,6 +13,15 @@
 
 namespace filesystem = std::filesystem;
 
+uint32_t ComputeChecksum(const std::vector<char>& data) {
+    uint32_t hash = 2166136261u;
+    for (unsigned char byte : data) {
+        hash ^= byte;
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
 struct Layer {
     std::vector<float> LastInputs;
     std::vector<float> LastOutputs;
@@ -110,16 +119,22 @@ private:
 ////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////
 
+inline constexpr char nosave[] = "\nNothing is imported. Do NOT save network unless intended.";
+
 struct Network {
     std::vector<Layer> Layers;
     std::string FileName;
-    float LearningRate = 0.04; // how much it adjusts weight
+    
+    uint32_t EpochesTrained = 0;
+    uint32_t ImagesTrained = 0;
 
-    bool ExportState(std::string& error) const {
+    float LearningRate = 0.005; // how much it adjusts weight
+
+    bool ExportState(std::string& errorMsg) const {
         std::string tempFile = FileName + ".tmp";
         std::ofstream outStream(tempFile, std::ios::binary);
         if (!outStream){
-            error = "Could not open " + tempFile + " for writing.";
+            errorMsg = "Failed to open ofstream when exporting.";
             return false;
         };
 
@@ -138,7 +153,7 @@ struct Network {
 
         outStream.close();
         if (!outStream.good()){
-            error = "Failed while writing network state to " + tempFile + ".";
+            errorMsg = "Failed while writing network state to " + tempFile + ".";
             std::error_code removeError;
             filesystem::remove(tempFile, removeError);
             return false;
@@ -147,23 +162,33 @@ struct Network {
         std::error_code err;
         filesystem::rename(tempFile, FileName, err);
         if (err){
-            error = "Could not move saved state to " + FileName + ": " + err.message();
+            errorMsg = "Could not move saved state to " + FileName + ": " + err.message();
             return false;
         }
 
-        error.clear();
+        errorMsg.clear();
         return true;
     }
 
-    bool ImportState(){
+    bool ImportState(std::string& errorMsg){
         std::ifstream inStream(FileName, std::ios::binary);
-        if (!inStream) return false;
+        if (!inStream) {
+            errorMsg = std::string("Failed to open import stream.") + nosave;
+            return false;
+        };
+        
+        if (inStream.peek() == std::ifstream::traits_type::eof()){
+            errorMsg = ""; // maybe no data at all for first time
+            return false;
+        }
 
         size_t layersNum = 0;
         inStream.read(reinterpret_cast<char*>(&layersNum), sizeof(layersNum));
 
-        assert(layersNum == Layers.size());
-
+        if (layersNum > 4096){
+            errorMsg = std::string("Network data (layersNum) appears corrupted.") + nosave;
+            return false;
+        }
         std::vector<std::vector<float>> weights(layersNum);
         std::vector<std::vector<float>> biases(layersNum);
 
@@ -172,6 +197,10 @@ struct Network {
             inStream.read(reinterpret_cast<char*>(&inSize), sizeof(int));
             inStream.read(reinterpret_cast<char*>(&outSize), sizeof(int));
 
+            if (inSize > 3000 || outSize > 1000){
+                errorMsg = std::string("Network data (iosize) appears corrupted.") + nosave;
+                return false;
+            }
             std::vector<float> thisWeights(inSize * outSize);
             std::vector<float> thisBiases(outSize);
 
@@ -184,6 +213,7 @@ struct Network {
 
         inStream.close();
         if (!inStream.good()){
+            errorMsg = std::string("Failed while importing network.") + nosave;
             return false;
         }
 
@@ -191,6 +221,21 @@ struct Network {
             auto& layer = Layers[i];
             layer.Weights = std::move(weights[i]);
             layer.Biases = std::move(biases[i]);
+        }
+
+        return true;
+    }
+
+    bool ResetState(){
+        std::ofstream outStream(FileName, std::ios::binary);
+        if (!outStream){
+            return false;
+        };
+        outStream.close();
+
+        // reset in session
+        for (auto& currentLayer: Layers){
+            currentLayer = Layer(currentLayer.InputSize, currentLayer.OutputSize);
         }
 
         return true;

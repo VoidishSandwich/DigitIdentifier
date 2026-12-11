@@ -7,17 +7,20 @@
 // - Documentation        https://dearimgui.com/docs (same as your local docs/ folder).
 // - Introduction, links and more at the top of imgui.cpp
 
+#define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
+
 #include "model.hpp"
+#include "time.hpp"
 
 #include <stdio.h>
 #include <numeric>
 #include <random>
+#include <format>
 #include <ranges>
 #include <string>
-#include <array>
 #include <deque>
 #include <cmath>
 
@@ -64,11 +67,12 @@ constexpr ImVec4      BG_COLOR = ImVec4(0.09f, 0.09f, 0.11f, 1.00f);
 constexpr int         GRID_SIZE = 48;
 constexpr float       CELL_SIZE = 12;
 
-constexpr int EXP_BUFFER_SIZE = 64;
+constexpr int EXP_BUFFER_SIZE = 16;
 constexpr int TRAIN_EPOCH = 5;
 
 using CanvasGrid = std::vector<std::vector<float>>;
 using Experience = std::pair<std::vector<float>, int>; // inputs, goalLabel
+using ExperienceBuffer = std::vector<std::deque<Experience>>;
 
 size_t maxElementIndex(std::vector<float> elements){
     auto it = std::max_element(elements.begin(), elements.end());
@@ -86,11 +90,50 @@ inline std::vector<T> flatten2D(const std::vector<std::vector<T>>& grid){
     return result;
 }
 
-template <typename T>
-std::deque<T> shuffleDeque(std::deque<T> deck){
+template <typename Container>
+Container shuffle(Container deck){
     static std::mt19937 rng(std::random_device{}());
     std::ranges::shuffle(deck, rng);
     return deck;
+}
+
+void Separator(float width, float extraPadding = 1.0f, float thickness = 1.0f) {
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    
+    // Draw the horizontal line using the current style's separator color
+    ImGui::GetWindowDrawList()->AddLine(
+        pos + ImVec2(0, extraPadding),
+        ImVec2(pos.x + width, pos.y),
+        ImGui::GetColorU32(ImGuiCol_Separator),
+        thickness
+    );
+
+    // Reserve space in the layout so the next widget doesn't overlap
+    ImGui::Dummy(ImVec2(width + extraPadding, thickness));
+}
+
+void TrainDigit(int digit, Network& model, const std::vector<float>& inputs, ExperienceBuffer& trainingBuf){
+    auto& buffer = trainingBuf[digit];
+    if (buffer.size() >= EXP_BUFFER_SIZE) {
+        buffer.pop_front();
+    }
+    buffer.emplace_back(inputs, digit);
+
+    for (int i = 0; i < TRAIN_EPOCH; ++i){
+        std::vector<Experience> newBuffer;
+        newBuffer.reserve(EXP_BUFFER_SIZE * 10);
+
+        for (std::deque<Experience> digitExp: trainingBuf){
+            for (Experience exp: digitExp){
+                newBuffer.push_back(exp);
+            }
+        }
+        newBuffer = shuffle(newBuffer);
+
+        for (auto& [expInputs, goal]: newBuffer){
+            model.TrainModel(expInputs, goal);
+        }
+    }
 }
 
 // Main code
@@ -118,10 +161,10 @@ int main(int, char**){
 
     IMGUI_CHECKVERSION();
 
-    ImGui::CreateContext();
+    ImGui::CreateContext(); // CONTEXT IS CREATED HERE
     ImGuiIO& io = ImGui::GetIO(); (void)io;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;      // Enable Gamepad Controls
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; // Enable Keyboard Controls
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;  // Enable Gamepad Controls
 
     // Setup Dear ImGui style
     ImGuiStyle& style = ImGui::GetStyle();
@@ -142,8 +185,7 @@ int main(int, char**){
         std::vector<int>{GRID_SIZE * GRID_SIZE, 128, 64, 10}, // 3 layers
         "src/data.bin"
     );
-    std::deque<Experience> trainingBuffer;
-    std::string saveStatus;
+    ExperienceBuffer trainingBuffer(10);
 
     std::vector<float> bucketScores(10, 0.0f); // confidence score for each possibility
     std::vector<float> scoresTween(10, 0.0f); // just for tweening
@@ -154,6 +196,12 @@ int main(int, char**){
 
     bool trainingMode = false;
     bool thisOneTrained = false;
+
+    std::string resetConf = "Reset Network";
+    std::string saveStatus = "";
+
+    // a new file would return false while saveStatus becomes empty ""
+    bool importFailure = !(neuralNetwork.ImportState(saveStatus) || saveStatus.empty());
 
     auto renderFrame = [&]() {
         ImGui_ImplOpenGL3_NewFrame();
@@ -173,14 +221,14 @@ int main(int, char**){
             ImGui::BeginGroup(); // left side
             
             ImVec2 canvaSize(GRID_SIZE * CELL_SIZE, GRID_SIZE * CELL_SIZE);
-            ImVec2 point0 = ImGui::GetItemRectMin();
+            ImVec2 pointMin = ImGui::GetCursorScreenPos();
+            ImVec2 pointMax = DisplaySize;
 
-            // CANVAS
             ImGui::InvisibleButton("Canvas", canvaSize);
             if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)){
                 ImVec2 mousePos = ImGui::GetIO().MousePos;
-                int cellX = static_cast<int>((mousePos.x - point0.x) / CELL_SIZE);
-                int cellY = static_cast<int>((mousePos.y - point0.y) / CELL_SIZE);
+                int cellX = static_cast<int>((mousePos.x - pointMin.x) / CELL_SIZE);
+                int cellY = static_cast<int>((mousePos.y - pointMin.y) / CELL_SIZE);
 
                 for (int dy = -1; dy <= 1; dy++){
                     for (int dx = -1; dx <= 1; dx++){
@@ -196,7 +244,7 @@ int main(int, char**){
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             for (int y = 0; y < GRID_SIZE; ++y){
                 for (int x = 0; x < GRID_SIZE; ++x){
-                    ImVec2 cellMin(point0.x + x * CELL_SIZE, point0.y + y * CELL_SIZE);
+                    ImVec2 cellMin(pointMin.x + x * CELL_SIZE, pointMin.y + y * CELL_SIZE);
                     ImVec2 cellMax(cellMin.x + CELL_SIZE, cellMin.y + CELL_SIZE);
 
                     int shade = static_cast<int>(!canvas[y][x] * 255.0f);
@@ -214,6 +262,8 @@ int main(int, char**){
                 }
             };
 
+            Separator(580.0f, 3.0f);
+
             if (ImGui::Button("Predict")){
                 auto guess = neuralNetwork.Predict(flatten2D(canvas));
                 guessedDigit = maxElementIndex(guess);
@@ -225,15 +275,39 @@ int main(int, char**){
                 trainingMode = !trainingMode;
             }
 
-            ImGui::Separator();
-
-            if (ImGui::Button("Save Network")){
+            std::string btnLabel = std::format("{}Save Network", importFailure ? "[!] " : "");
+            if (ImGui::Button(reinterpret_cast<const char*>(btnLabel.c_str()))){
                 if (neuralNetwork.ExportState(saveStatus)){
                     saveStatus = "Network saved to src/data.bin.";
                 } else {
                     saveStatus = "Save failed: " + saveStatus;
                 }
             }
+            ImGui::SameLine();
+
+            if (Events::GetElapsedTime("ResetNetworkTimer") > 2.0f){
+                resetConf = "Reset Network";
+            }
+
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.2f, 0.2f, 1.0f)); 
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.9f, 0.3f, 0.3f, 1.0f)); 
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.6f, 0.1f, 0.1f, 1.0f)); 
+            if (ImGui::Button(resetConf.c_str())){
+                if (resetConf == "Reset Network") 
+                    resetConf = "Sure?";
+                else if (resetConf == "Sure?")    
+                    resetConf = "Really Sure?";
+                else {
+                    saveStatus = neuralNetwork.ResetState() 
+                        ? "Network has been reset successfully." 
+                        : "Failed to reset Network.";
+                    resetConf = "Reset Network";
+                }
+
+                Events::Record("ResetNetworkTimer");
+            }
+            ImGui::PopStyleColor(3);
+
             if (!saveStatus.empty()){
                 ImGui::TextWrapped("%s", saveStatus.c_str());
             }
@@ -243,7 +317,7 @@ int main(int, char**){
             ImGui::BeginGroup();
 
             ImGui::SetWindowFontScale(1.3);
-            ImGui::Text(guessedDigit == -1 ? "Draw a digit I guess" : "I'm guessing..");
+            ImGui::Text(guessedDigit == -1 ? "Draw a digit I guess" : "I'm guessing you drew..");
             if (guessedDigit != -1) {
                 ImGui::SameLine();
                 ImGui::Text("%d", guessedDigit);
@@ -252,7 +326,7 @@ int main(int, char**){
 
             // if a prediction has already been made this session
             if (guessedDigit != -1){
-                auto rightPoint0 = ImGui::GetItemRectMin();
+                auto rightpointMin = ImGui::GetItemRectMin();
 
                 ImGui::Dummy(ImVec2(0.0f, 5.0f));
 
@@ -265,7 +339,7 @@ int main(int, char**){
                     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, IM_COL32(220, 220, 220, 255)); // Red fill
                     ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(40, 40, 40, 255)); // Dark background
                     ImGui::ProgressBar(scoresTween[i], ImVec2(
-                        (DisplaySize.x - rightPoint0.x) * 0.8, 15.0f
+                        (DisplaySize.x - rightpointMin.x) * 0.8, 15.0f
                     ), ""); 
                     ImGui::PopStyleColor(2);
 
@@ -279,17 +353,22 @@ int main(int, char**){
                         if (ImGui::Button("Mark Correct")){
                             auto inputs = flatten2D(canvas);
 
-                            if (trainingBuffer.size() >= EXP_BUFFER_SIZE) {
-                                trainingBuffer.pop_front();
-                            }
-                            trainingBuffer.emplace_back(inputs, i);
+                            TrainDigit(i, neuralNetwork, inputs, trainingBuffer);
+                            // auto& buffer = trainingBuffer[i];
 
-                            // EXPERIENCE REPLAY
-                            for (int i = 0; i < TRAIN_EPOCH; ++i){
-                                for (auto& [expInputs, goal]: shuffleDeque(trainingBuffer)){
-                                    neuralNetwork.TrainModel(expInputs, goal);
-                                }
-                            }
+                            // if (buffer.size() >= EXP_BUFFER_SIZE) {
+                            //     buffer.pop_front();
+                            // }
+                            // buffer.emplace_back(inputs, i);
+
+                            // // EXPERIENCE REPLAY
+                            // for (int i = 0; i < TRAIN_EPOCH; ++i){
+                            //     for (int id = 0; id < 10; ++id){
+                            //         for (auto& [expInputs, goal]: shuffleDeque(trainingBuffer[id])){
+                            //             neuralNetwork.TrainModel(expInputs, goal);
+                            //         }
+                            //     }
+                            // }
 
                             thisOneTrained = true;
                         }
