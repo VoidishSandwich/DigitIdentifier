@@ -90,13 +90,6 @@ inline std::vector<T> flatten2D(const std::vector<std::vector<T>>& grid){
     return result;
 }
 
-template <typename Container>
-Container shuffle(Container deck){
-    static std::mt19937 rng(std::random_device{}());
-    std::ranges::shuffle(deck, rng);
-    return deck;
-}
-
 void Separator(float width, float extraPadding = 1.0f, float thickness = 1.0f) {
     ImVec2 pos = ImGui::GetCursorScreenPos();
     
@@ -110,30 +103,6 @@ void Separator(float width, float extraPadding = 1.0f, float thickness = 1.0f) {
 
     // Reserve space in the layout so the next widget doesn't overlap
     ImGui::Dummy(ImVec2(width + extraPadding, thickness));
-}
-
-void TrainDigit(int digit, Network& model, const std::vector<float>& inputs, ExperienceBuffer& trainingBuf){
-    auto& buffer = trainingBuf[digit];
-    if (buffer.size() >= EXP_BUFFER_SIZE) {
-        buffer.pop_front();
-    }
-    buffer.emplace_back(inputs, digit);
-
-    for (int i = 0; i < TRAIN_EPOCH; ++i){
-        std::vector<Experience> newBuffer;
-        newBuffer.reserve(EXP_BUFFER_SIZE * 10);
-
-        for (std::deque<Experience> digitExp: trainingBuf){
-            for (Experience exp: digitExp){
-                newBuffer.push_back(exp);
-            }
-        }
-        newBuffer = shuffle(newBuffer);
-
-        for (auto& [expInputs, goal]: newBuffer){
-            model.TrainModel(expInputs, goal);
-        }
-    }
 }
 
 // Main code
@@ -181,11 +150,10 @@ int main(int, char**){
     ImGui_ImplOpenGL3_Init(glsl_version);
 
     ////////////////////////////////////// UI //////////////////////////////////////
-    Network neuralNetwork(
+    Network model(
         std::vector<int>{GRID_SIZE * GRID_SIZE, 128, 64, 10}, // 3 layers
         "src/data.bin"
     );
-    ExperienceBuffer trainingBuffer(10);
 
     std::vector<float> bucketScores(10, 0.0f); // confidence score for each possibility
     std::vector<float> scoresTween(10, 0.0f); // just for tweening
@@ -201,7 +169,7 @@ int main(int, char**){
     std::string saveStatus = "";
 
     // a new file would return false while saveStatus becomes empty ""
-    bool importFailure = !(neuralNetwork.ImportState(saveStatus) || saveStatus.empty());
+    bool importFailure = !(model.ImportState(saveStatus) || saveStatus.empty());
 
     auto renderFrame = [&]() {
         ImGui_ImplOpenGL3_NewFrame();
@@ -252,6 +220,9 @@ int main(int, char**){
                     drawList->AddRect(cellMin, cellMax, IM_COL32(225, 225, 225, 255)); // gray border
                 }
             }
+
+            drawList->AddText(ImVec2(10, pointMax.y - 30), IM_COL32_WHITE, "Epochs Trained:");
+            drawList->AddText(ImVec2(10, pointMax.y - 42), IM_COL32_WHITE, "Images Trained:");
             
             // BUTTONS
             if (ImGui::Button(eraserMode ? "Eraser" : "Paint")) eraserMode = !eraserMode;
@@ -265,7 +236,7 @@ int main(int, char**){
             Separator(580.0f, 3.0f);
 
             if (ImGui::Button("Predict")){
-                auto guess = neuralNetwork.Predict(flatten2D(canvas));
+                auto guess = model.Predict(flatten2D(canvas));
                 guessedDigit = maxElementIndex(guess);
                 thisOneTrained = false;
                 bucketScores = guess;
@@ -277,7 +248,7 @@ int main(int, char**){
 
             std::string btnLabel = std::format("{}Save Network", importFailure ? "[!] " : "");
             if (ImGui::Button(reinterpret_cast<const char*>(btnLabel.c_str()))){
-                if (neuralNetwork.ExportState(saveStatus)){
+                if (model.ExportState(saveStatus)){
                     saveStatus = "Network saved to src/data.bin.";
                 } else {
                     saveStatus = "Save failed: " + saveStatus;
@@ -298,7 +269,7 @@ int main(int, char**){
                 else if (resetConf == "Sure?")    
                     resetConf = "Really Sure?";
                 else {
-                    saveStatus = neuralNetwork.ResetState() 
+                    saveStatus = model.ResetState() 
                         ? "Network has been reset successfully." 
                         : "Failed to reset Network.";
                     resetConf = "Reset Network";
@@ -352,23 +323,7 @@ int main(int, char**){
                         ImGui::PushID(i);
                         if (ImGui::Button("Mark Correct")){
                             auto inputs = flatten2D(canvas);
-
-                            TrainDigit(i, neuralNetwork, inputs, trainingBuffer);
-                            // auto& buffer = trainingBuffer[i];
-
-                            // if (buffer.size() >= EXP_BUFFER_SIZE) {
-                            //     buffer.pop_front();
-                            // }
-                            // buffer.emplace_back(inputs, i);
-
-                            // // EXPERIENCE REPLAY
-                            // for (int i = 0; i < TRAIN_EPOCH; ++i){
-                            //     for (int id = 0; id < 10; ++id){
-                            //         for (auto& [expInputs, goal]: shuffleDeque(trainingBuffer[id])){
-                            //             neuralNetwork.TrainModel(expInputs, goal);
-                            //         }
-                            //     }
-                            // }
+                            model.TrainDigit(i, inputs);
 
                             thisOneTrained = true;
                         }

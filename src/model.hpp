@@ -9,17 +9,16 @@
 #include <vector>
 #include <ranges>
 #include <random>
+#include <deque>
 #include <cmath>
 
 namespace filesystem = std::filesystem;
 
-uint32_t ComputeChecksum(const std::vector<char>& data) {
-    uint32_t hash = 2166136261u;
-    for (unsigned char byte : data) {
-        hash ^= byte;
-        hash *= 16777619u;
-    }
-    return hash;
+template <typename Container>
+Container shuffle(Container deck){
+    static std::mt19937 rng(std::random_device{}());
+    std::ranges::shuffle(deck, rng);
+    return deck;
 }
 
 struct Layer {
@@ -119,16 +118,23 @@ private:
 ////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////
 
+using Experience = std::pair<std::vector<float>, int>; // inputs, goalLabel
+using ExperienceBuffer = std::vector<std::deque<Experience>>;
+
 inline constexpr char nosave[] = "\nNothing is imported. Do NOT save network unless intended.";
 
 struct Network {
     std::vector<Layer> Layers;
     std::string FileName;
-    
+
+    ExperienceBuffer TrainingBuffer = ExperienceBuffer(10);
+
+    float LearningRate = 0.005; 
+    int BufferSize = 16; // THIS SHALL NEVER EXCEED 128
+    int TrainEpoch = 5;
+
     uint32_t EpochesTrained = 0;
     uint32_t ImagesTrained = 0;
-
-    float LearningRate = 0.005; // how much it adjusts weight
 
     bool ExportState(std::string& errorMsg) const {
         std::string tempFile = FileName + ".tmp";
@@ -137,6 +143,19 @@ struct Network {
             errorMsg = "Failed to open ofstream when exporting.";
             return false;
         };
+
+        for (std::deque<Experience> digitExp: TrainingBuffer){
+            uint8_t size = static_cast<uint8_t>(digitExp.size());
+            outStream.write(reinterpret_cast<const char*>(&size), sizeof(uint8_t));
+
+            for (Experience exp: digitExp){
+                std::vector<float> inputs = exp.first;
+                size_t inputSize = inputs.size(); 
+                outStream.write(reinterpret_cast<const char*>(&inputSize), sizeof(size_t));
+                outStream.write(reinterpret_cast<const char*>(inputs.data()), inputs.size() * sizeof(float));
+                outStream.write(reinterpret_cast<const char*>(&exp.second), sizeof(int));
+            }
+        }
 
         size_t layersNum = Layers.size();
         outStream.write(reinterpret_cast<const char*>(&layersNum), sizeof(layersNum));
@@ -182,8 +201,34 @@ struct Network {
             return false;
         }
 
+        ExperienceBuffer expBuffer(10);
+        for (int i = 0; i < 10; ++i){
+            uint8_t expBufferSize = 0;
+            inStream.read(reinterpret_cast<char*>(&expBufferSize), sizeof(uint8_t));
+
+            std::deque<Experience> digitBuffer(expBufferSize);
+            for (auto& experience: digitBuffer){
+                Experience newExp;
+                size_t inputSize = 0;
+
+                inStream.read(reinterpret_cast<char*>(&inputSize), sizeof(size_t));
+                if (inputSize > 48 * 48){
+                    errorMsg = std::string("Training Buffer (experience i-size) appears corrupted") + nosave;
+                    return false;
+                }
+                newExp.first.resize(inputSize);
+
+                inStream.read(reinterpret_cast<char*>(newExp.first.data()), inputSize * sizeof(float));
+                inStream.read(reinterpret_cast<char*>(&newExp.second), sizeof(int));
+                
+                experience = newExp;
+            }
+            expBuffer[i] = digitBuffer;
+        }
+        
+        ///////////////////////// NETWORK /////////////////////////////
         size_t layersNum = 0;
-        inStream.read(reinterpret_cast<char*>(&layersNum), sizeof(layersNum));
+        inStream.read(reinterpret_cast<char*>(&layersNum), sizeof(size_t));
 
         if (layersNum > 4096){
             errorMsg = std::string("Network data (layersNum) appears corrupted.") + nosave;
@@ -216,6 +261,8 @@ struct Network {
             errorMsg = std::string("Failed while importing network.") + nosave;
             return false;
         }
+        
+        TrainingBuffer = expBuffer;
 
         for (size_t i = 0; i < layersNum; ++i){
             auto& layer = Layers[i];
@@ -238,6 +285,8 @@ struct Network {
             currentLayer = Layer(currentLayer.InputSize, currentLayer.OutputSize);
         }
 
+        TrainingBuffer = std::vector<std::deque<Experience>>(10);
+
         return true;
     }
 
@@ -246,8 +295,34 @@ struct Network {
         auto results = Forward(inputs);
         return SoftMax(results);
     }
+    
+    // Trains the model on the given digit AS WELL AS previous experiences
+    // shuffles the experience every epoch
+    void TrainDigit(int digit, const std::vector<float>& inputs){
+        auto& buffer = TrainingBuffer[digit];
+        if (buffer.size() >= BufferSize) {
+            buffer.pop_front();
+        }
+        buffer.emplace_back(inputs, digit);
 
-    void TrainModel(const std::vector<float>& inputs, int goalLabel){
+        for (int i = 0; i < TrainEpoch; ++i){
+            std::vector<Experience> newBuffer;
+            newBuffer.reserve(BufferSize * 10);
+
+            for (std::deque<Experience> digitExp: TrainingBuffer){
+                for (Experience exp: digitExp){
+                    newBuffer.push_back(exp);
+                }
+            }
+            newBuffer = shuffle(newBuffer);
+
+            for (auto& [expInputs, goal]: newBuffer){
+                Backward(expInputs, goal);
+            }
+        }
+    }
+
+    void Backward(const std::vector<float>& inputs, int goalLabel){
         auto results = SoftMax(Forward(inputs));
         auto offsets = results; // confidence = offset for incorrect answers anyway
 
